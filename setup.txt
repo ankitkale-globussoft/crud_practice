@@ -1,0 +1,6 @@
+1. uv init
+2. uv add fastapi
+3. uv add python-dotenv
+4. uv add fastapi-users[sqlalchemy]
+5. uv add imagekitio
+6. uv add aiosqlite -> used to interact with sqlite db asyncronously
