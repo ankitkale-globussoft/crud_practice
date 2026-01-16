@@ -5,12 +5,17 @@ from sqlalchemy import select
 from contextlib import asynccontextmanager
 from app.db import Post, create_db_and_tables, get_async_session, engine
 
+import uuid
+
 from app.image import imagekit
 
 import pdb
 import tempfile
 import os
 import shutil
+
+from app.user import auth_backend, current_active_user, fastapi_users
+from app.schemas import UserCreate, UserRead, UserUpdate
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -20,6 +25,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan= lifespan)
 
+app.include_router(fastapi_users.get_auth_router(auth_backend), prefix="/auth/jwt", tags=["auth"])
+app.include_router(fastapi_users.get_register_router(UserRead, UserCreate), prefix="/auth", tags=["auth"])
+app.include_router(fastapi_users.get_reset_password_router(), prefix="/auth", tags=["auth"])
+app.include_router(fastapi_users.get_verify_router(UserRead), prefix="/auth", tags=["auth"])
+app.include_router(fastapi_users.get_users_router(UserRead, UserUpdate), prefix="/users", tags=["users"])
+
+
 @app.post('/upload')
 async def upload_file(
     file: UploadFile = File(...),
@@ -27,20 +39,31 @@ async def upload_file(
     session: AsyncSession = Depends(get_async_session)
 ):
     temp_file_path = None
-    
+    test = None
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(file.filename)[1]) as temp_file:
             temp_file_path = temp_file.name
             shutil.copyfileobj(file.file, temp_file)
 
-            upload_result = imagekit.files.upload(
-                file=open(temp_file_path, "rb"),
-                file_name=file.filename,
-                use_unique_file_name=True,
-                tags=["backend-upload"]
-            )
-
+            with open(temp_file_path, "rb") as file_to_upload:
+                upload_result = imagekit.files.upload(
+                    file=file_to_upload,
+                    file_name=file.filename,
+                    use_unique_file_name=True,
+                    tags=["backend-upload"]
+                )
             # here want to see whats comming in upload_result
+            if upload_result.file_id:
+                post = Post(
+                    caption = caption,
+                    url = upload_result.url,
+                    file_type = upload_result.file_type,
+                    file_name = upload_result.name
+                )
+                session.add(post)
+                await session.commit()
+                await session.refresh(post)
+                return post
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -62,7 +85,6 @@ async def upload_file(
     return {"id": str(post.id), "caption": post.caption, "created_at": post.created_at}
 
 
-
 @app.get('/feed')
 async def get_feed( session: AsyncSession = Depends(get_async_session) ):
     result = await session.execute(select(Post).order_by(Post.created_at.desc()))
@@ -72,6 +94,7 @@ async def get_feed( session: AsyncSession = Depends(get_async_session) ):
     for post in posts:
         posts_data.append(
             {
+                "id": str(post.id),
                 "caption": post.caption,
                 "url": post.url,
                 "file_type": post.file_type,
@@ -80,3 +103,21 @@ async def get_feed( session: AsyncSession = Depends(get_async_session) ):
             }
         )
     return {"posts": posts_data}
+
+@app.delete('/post/{id}')
+async def delete_post(post_id: str, session: AsyncSession = Depends(get_async_session)):
+    try:
+        post_uuid = uuid.UUID(post_id)
+
+        result = await session.execute(select(Post).where(Post.id == post_uuid))
+        post = result.scalars().first()
+
+        if not post:
+            return HTTPException(status_code=404, detail="Post not found")
+        
+        await session.delete(post)
+        await session.commit()
+
+        return {"success": True, "message": "Post deleted successfully"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

@@ -1,16 +1,21 @@
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, relationship
 from sqlalchemy import Column, String, Text, DateTime, ForeignKey
 import uuid #used to generate unique id comes from standard python library
 from sqlalchemy.dialects.postgresql import UUID # this is used to deal with db like it tells db that this is of type uuid
 from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from collections.abc import AsyncGenerator
+from fastapi_users.db import SQLAlchemyBaseUserTableUUID, SQLAlchemyUserDatabase
+from fastapi import Depends
 
 DATABASE_URL = "sqlite+aiosqlite:///./test.db"
 # /// ka mtlb hota hai ki local file system me same dir me dhundega
 
 class Base(DeclarativeBase):
     pass
+
+class User(Base, SQLAlchemyBaseUserTableUUID):
+    posts = relationship("Post", back_populates="user")
 
 class Post(Base):
     __tablename__ = "posts"
@@ -35,3 +40,6 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_maker() as session:
         # async with ka mtlb hota hai ki session apne app khulta and bnd hota hai
         yield session
+
+async def get_user_db(session: AsyncSession = Depends(get_async_session)):
+    yield SQLAlchemyUserDatabase(session, User)
